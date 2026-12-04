@@ -1,7 +1,8 @@
 from datetime import datetime
 
 from textual.app import App, ComposeResult
-from textual.widgets import Footer, Header, DataTable
+from textual.widgets import Footer, Header, DataTable, ProgressBar, Static
+from textual.containers import Horizontal, Vertical
 
 from music_playa.interfaces import Library, Player
 from music_playa.models import Track, PlaybackState, PlaybackMode
@@ -29,8 +30,47 @@ class MusicApp(App):
         ("m", "cycle_mode", "Mode")
     ]
     CSS = """
-    Screen { align: left top; }
-    DataTable { width: 1fr; }
+        Screen {
+            align: left top;
+        }
+
+        DataTable {
+            width: 1fr;
+        }
+
+        #playback {
+            width: 1fr;
+            height: auto;
+        }
+
+        #track-title {
+            width: 1fr;
+            content-align: center middle;
+        }
+
+        #track-progress {
+            width: 1fr;
+            height: 1;
+        }
+
+        #track-progress-bar {
+            width: 1fr;
+        }
+
+        #track-progress-bar > Bar {
+            width: 1fr;
+        }
+
+        #track-progress-text {
+            width: auto;
+            content-align: right middle;
+        }
+
+        #playback-status {
+            width: 1fr;
+            height: 1;
+            content-align: center middle;
+        }
     """
 
     def __init__(self, player: Player, library: Library):
@@ -45,10 +85,48 @@ class MusicApp(App):
             song_list.add_row(
                 track.title, track.artist, track.album, _format_duration(track.duration)
             )
-
         yield song_list
 
+        with Vertical(id="playback"):
+            yield Static("Morhing playing", id="track-title")
+            with Horizontal(id="track-progress"):
+                yield ProgressBar(total=1, show_percentage=False, show_eta=False, id="track-progress-bar")
+                yield Static("00:00 / 00:00", id="track-progress-text")
+            yield Static("", id="playback-status")
+
         yield Footer()
+
+
+    def on_mount(self) -> None:
+        self.set_interval(0.1,self.refresh_playback)
+        self.refresh_playback()
+
+    def refresh_playback(self) -> None:
+        track = self.player.current
+        title = track.title if track else "Nothing playing"
+        self.query_one("#track-title", Static).update(title)
+
+        position = self.player.position
+        duration = self.player.duration
+        self.query_one("#track-progress-bar", ProgressBar).update(
+            total=max(duration,1),
+            progress=position,
+        )
+        self.query_one("#track-progress-text", Static).update(
+            f"{_format_duration(position)} / {_format_duration(duration)}"
+        )
+        state = self.player.state
+        if state is PlaybackState.PLAYING:
+            playback_status = "⏸ Playing"
+        elif state is PlaybackState.PAUSED:
+            playback_status = "▶ Paused"
+        else:
+            playback_status = "▶ Stopped"
+
+        mode = "Shuffle" if self.player.mode is PlaybackMode.SHUFFLE else "In order"
+        self.query_one("#playback-status", Static).update(
+            f"{playback_status}  |  Mode: {mode}"
+        )
 
     def action_toggle_play(self) -> None:
         if self.player.state == PlaybackState.PLAYING:
