@@ -30,10 +30,10 @@ class MusicApp(App):
         (">", "previous_track", "Previous"),
         ("S", "stop", "Stop"),
         ("m", "cycle_mode", "Mode"),
-        ("b", "seek_backward", "Seek back 4s"),
-        ("f", "seek_forward", "Seek forward 4s"),
-        ("N", "volume_down", "Volume down"),
-        ("n", "volume_up", "Volume up"),
+        ("f", "seek_forward", "4s+"),
+        ("b", "seek_backward", "4s-"),
+        ("l", "volume_up", "VOL+"),
+        ("q", "volume_down", "VOL-"),
     ]
     CSS = """
         Screen {
