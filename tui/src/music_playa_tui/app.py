@@ -8,6 +8,7 @@ from music_playa.interfaces import Library, Player
 from music_playa.models import Track, PlaybackState, PlaybackMode
 
 MODES = [PlaybackMode.IN_ORDER, PlaybackMode.SHUFFLE]
+SEEK_STEP_SECONDS = 4.0
 
 
 def _next_value[T](values: list[T], current: T) -> T:
@@ -24,10 +25,12 @@ def _format_duration(seconds: float) -> str:
 class MusicApp(App):
     BINDINGS = [
         ("k", "toggle_play", "Play/Pause"),
-        ("n", "forward", "Next"),
-        ("N", "backward", "Previous"),
+        ("n", "next_track", "Next"),
+        ("N", "previous_track", "Previous"),
         ("S", "stop", "Stop"),
-        ("m", "cycle_mode", "Mode")
+        ("m", "cycle_mode", "Mode"),
+        ("b", "seek_backward", "Seek back 4s"),
+        ("f", "seek_forward", "Seek forward 4s"),
     ]
     CSS = """
         Screen {
@@ -137,11 +140,24 @@ class MusicApp(App):
     def action_stop(self) -> None:
         self.player.stop()
 
-    def action_forward(self) -> None:
+    def action_next_track(self) -> None:
         self.player.next()
 
-    def action_backward(self) -> None:
+    def action_previous_track(self) -> None:
         self.player.previous()
 
     def action_cycle_mode(self) -> None:
         self.player.mode = _next_value(MODES, self.player.mode)
+
+    def _seek_by(self, offset: float) -> None:
+        duration = self.player.duration
+        if self.player.current is None or duration <= 0:
+            return
+        position = min(max(self.player.position + offset, 0.0), duration)
+        self.player.seek(position)
+
+    def action_seek_forward(self) -> None:
+        self._seek_by(SEEK_STEP_SECONDS)
+
+    def action_seek_backward(self) -> None:
+        self._seek_by(-SEEK_STEP_SECONDS)
