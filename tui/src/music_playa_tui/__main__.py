@@ -1,25 +1,25 @@
-from datetime import datetime
+import os
+import sys
+from pathlib import Path
 
-from textual.app import App, ComposeResult
-from textual.widgets import Digits
+from dotenv import load_dotenv
+from music_playa_tui.app import MusicApp
+from music_playa import create_app
 
-class MusicPlayaTUIApp(App):
-    CSS = """
-    Screen { align: center middle; }
-    Digits { width: auto; }
-    """
+def main() -> None:
+    load_dotenv(Path.cwd() / ".env")
+    music_dir = os.environ.get("MUSIC_DIR")
+    if not music_dir:
+        print(
+            "MUSIC_DIR is missing. Add it to .env in the directory you launched the app from.",
+            file=sys.stderr,
+        )
+        raise SystemExit(1)
 
-    def compose(self) -> ComposeResult:
-        yield Digits("")
+    player, library, visualizer = create_app(music_dir)
 
-    def on_ready(self) -> None:
-        self.update_clock()
-        self.set_interval(1, self.update_clock)
-
-    def update_clock(self) -> None:
-        clock = datetime.now().time()
-        self.query_one(Digits).update(f"{clock:%T}")
+    app = MusicApp(library)
+    app.run()
 
 if __name__ == "__main__":
-    app = MusicPlayaTUIApp()
-    app.run()
+    main()
