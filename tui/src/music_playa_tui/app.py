@@ -9,6 +9,7 @@ from music_playa.models import Track, PlaybackState, PlaybackMode
 
 MODES = [PlaybackMode.IN_ORDER, PlaybackMode.SHUFFLE]
 SEEK_STEP_SECONDS = 4.0
+VOLUME_STEP = 0.05
 
 
 def _next_value[T](values: list[T], current: T) -> T:
@@ -25,12 +26,14 @@ def _format_duration(seconds: float) -> str:
 class MusicApp(App):
     BINDINGS = [
         ("k", "toggle_play", "Play/Pause"),
-        ("n", "next_track", "Next"),
-        ("N", "previous_track", "Previous"),
+        ("<", "next_track", "Next"),
+        (">", "previous_track", "Previous"),
         ("S", "stop", "Stop"),
         ("m", "cycle_mode", "Mode"),
         ("b", "seek_backward", "Seek back 4s"),
         ("f", "seek_forward", "Seek forward 4s"),
+        ("N", "volume_down", "Volume down"),
+        ("n", "volume_up", "Volume up"),
     ]
     CSS = """
         Screen {
@@ -72,7 +75,8 @@ class MusicApp(App):
         #playback-status {
             width: 1fr;
             height: 1;
-            content-align: center middle;
+            align: center middle;
+            text-align: center;
         }
     """
 
@@ -91,14 +95,13 @@ class MusicApp(App):
         yield song_list
 
         with Vertical(id="playback"):
-            yield Static("Morhing playing", id="track-title")
+            yield Static("Nothing playing", id="track-title")
             with Horizontal(id="track-progress"):
                 yield ProgressBar(total=1, show_percentage=False, show_eta=False, id="track-progress-bar")
                 yield Static("00:00 / 00:00", id="track-progress-text")
             yield Static("", id="playback-status")
 
         yield Footer()
-
 
     def on_mount(self) -> None:
         self.set_interval(0.1,self.refresh_playback)
@@ -128,7 +131,7 @@ class MusicApp(App):
 
         mode = "Shuffle" if self.player.mode is PlaybackMode.SHUFFLE else "In order"
         self.query_one("#playback-status", Static).update(
-            f"{playback_status}  |  Mode: {mode}"
+            f"{playback_status}  |  Mode: {mode} | Volume: {round(self.player.volume * 100)}%"
         )
 
     def action_toggle_play(self) -> None:
@@ -161,3 +164,13 @@ class MusicApp(App):
 
     def action_seek_backward(self) -> None:
         self._seek_by(-SEEK_STEP_SECONDS)
+
+    def _change_volume(self, offset: float) -> None:
+        volume = min(max(self.player.volume + offset, 0.0), 1.0)
+        self.player.set_volume(volume)
+
+    def action_volume_down(self) -> None:
+        self._change_volume(-VOLUME_STEP)
+
+    def action_volume_up(self) -> None:
+        self._change_volume(VOLUME_STEP)
