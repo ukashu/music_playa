@@ -8,6 +8,7 @@ from io import BytesIO
 
 from ascii_magic import AsciiArt
 from PIL import Image, ImageOps
+from rich.cells import cell_len
 from rich.text import Text
 
 from textual.app import App, ComposeResult
@@ -15,7 +16,7 @@ from textual.coordinate import Coordinate
 from textual.events import Resize
 from textual.theme import Theme
 from textual.widgets import Footer, Header, DataTable, ProgressBar, Static
-from textual.containers import Horizontal, Vertical
+from textual.containers import Horizontal, HorizontalScroll, Vertical
 
 from music_playa.interfaces import Library, Player, Visualizer
 from music_playa.models import Track, PlaybackState, PlaybackMode
@@ -159,8 +160,15 @@ class MusicApp(App):
         }
 
         #track-title {
+            width: auto;
+            height: 1;
+        }
+
+        #track-title-scroll {
             width: 1fr;
-            content-align: center middle;
+            height: 1;
+            align-horizontal: center;
+            scrollbar-size-horizontal: 0;
         }
 
         #track-progress {
@@ -220,6 +228,10 @@ class MusicApp(App):
         self._visualizer_levels: list[float] = []
         self._visualizer_last_update: float | None = None
         self._visualizer_top_only = False
+        self._track_title: str | None = None
+        self._title_scroll_offset = 0
+        self._title_scroll_cycle = 0
+        self._title_scroll_view_width: int | None = None
 
     def compose(self) -> ComposeResult:
         song_list = DataTable(
@@ -244,7 +256,8 @@ class MusicApp(App):
                     yield Static("No cover art", id="cover-art")
                 yield song_list
             with Vertical(id="playback"):
-                yield Static("Nothing playing", id="track-title")
+                with HorizontalScroll(id="track-title-scroll"):
+                    yield Static("Nothing playing", id="track-title")
                 with Horizontal(id="track-progress"):
                     yield ProgressBar(total=1, show_percentage=False, show_eta=False, id="track-progress-bar")
                     yield Static("00:00 / 00:00", id="track-progress-text")
@@ -254,6 +267,7 @@ class MusicApp(App):
 
     def on_mount(self) -> None:
         self.set_interval(0.1,self.refresh_playback)
+        self.set_interval(0.15, self._advance_title_scroll)
         self.refresh_playback()
 
     def refresh_playback(self) -> None:
@@ -261,8 +275,7 @@ class MusicApp(App):
         self._refresh_cover(track, self.size.width)
         self._refresh_song_list(track)
         self._refresh_visualizer()
-        title = track.title if track else "Nothing playing"
-        self.query_one("#track-title", Static).update(title)
+        self._update_track_title(track.title if track else "Nothing playing")
 
         position = self.player.position
         duration = self.player.duration
@@ -285,6 +298,42 @@ class MusicApp(App):
         self.query_one("#playback-status", Static).update(
             f"{playback_status}  |  Mode: {mode} | Volume: {round(self.player.volume * 100)}%"
         )
+
+    def _update_track_title(self, title: str) -> None:
+        if title == self._track_title:
+            return
+
+        self._track_title = title
+        self._configure_title_scroll()
+
+    def _configure_title_scroll(self) -> None:
+        if self._track_title is None:
+            return
+
+        title_widget = self.query_one("#track-title", Static)
+        scroll_widget = self.query_one("#track-title-scroll", HorizontalScroll)
+        viewport_width = scroll_widget.size.width
+        if viewport_width <= 0:
+            return
+
+        self._title_scroll_cycle = cell_len(self._track_title) + viewport_width
+        self._title_scroll_view_width = viewport_width
+        ticker_segment = self._track_title + " " * viewport_width
+        title_widget.update(ticker_segment * 3)
+        self._title_scroll_offset = 0
+        scroll_widget.scroll_to(x=self._title_scroll_offset, animate=False)
+
+    def _advance_title_scroll(self) -> None:
+        scroll_widget = self.query_one("#track-title-scroll", HorizontalScroll)
+        if scroll_widget.size.width != self._title_scroll_view_width:
+            self._configure_title_scroll()
+        if self._title_scroll_cycle <= 0:
+            return
+
+        self._title_scroll_offset = (
+            self._title_scroll_offset + 1
+        ) % self._title_scroll_cycle
+        scroll_widget.scroll_to(x=self._title_scroll_offset, animate=False)
 
     def on_resize(self, event: Resize) -> None:
         if self.is_mounted:
