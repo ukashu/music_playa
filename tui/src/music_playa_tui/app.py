@@ -297,6 +297,7 @@ class MusicApp(App):
         self._cover_columns = columns
         cover_widget = self.query_one("#cover-art", Static)
         song_list = self.query_one("#song-list", DataTable)
+        cover_widget.styles.width = columns
         self._cover_pixels = None
         if columns < 3:
             self._set_placeholder_cover(columns, "NOCOVERART")
@@ -428,7 +429,7 @@ class MusicApp(App):
     def on_data_table_row_selected(self, event: DataTable.RowSelected) -> None:
         self.player.select(self._tracks_by_row_key[event.row_key])
         self.player.play()
-        self._refresh_song_list(self.player.current)
+        self.refresh_playback()
 
     def _refresh_song_list(self, current_track: Track | None) -> None:
         current_index = next(
@@ -483,11 +484,11 @@ class MusicApp(App):
 
     def action_next_track(self) -> None:
         self.player.next()
-        self._refresh_song_list(self.player.current)
+        self.refresh_playback()
 
     def action_previous_track(self) -> None:
         self.player.previous()
-        self._refresh_song_list(self.player.current)
+        self.refresh_playback()
 
     def action_cycle_mode(self) -> None:
         self.player.mode = _next_value(MODES, self.player.mode)
