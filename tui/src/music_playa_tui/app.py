@@ -52,6 +52,20 @@ def _brighten_color(color: str, amount: float) -> str:
     )
 
 
+def _contrast_text_color(color: str) -> str:
+    channels = [int(color[index : index + 2], 16) / 255 for index in (1, 3, 5)]
+    linear_channels = [
+        channel / 12.92 if channel <= 0.04045 else ((channel + 0.055) / 1.055) ** 2.4
+        for channel in channels
+    ]
+    luminance = (
+        0.2126 * linear_channels[0]
+        + 0.7152 * linear_channels[1]
+        + 0.0722 * linear_channels[2]
+    )
+    return "#000000" if luminance > 0.179 else "#ffffff"
+
+
 def _sample_accent_color(image: Image.Image) -> str | None:
     square_image = ImageOps.fit(image, (64, 64)).convert("RGB")
     quantized = square_image.quantize(
@@ -115,7 +129,17 @@ class MusicApp(App):
 
         #playback {
             width: 1fr;
-            height: auto;
+            height: 1fr;
+            align: center middle;
+            background: $accent;
+            color: $playback-foreground;
+        }
+
+        #track-progress-bar > Bar > .bar--bar,
+        #track-progress-bar > Bar > .bar--complete,
+        #track-progress-bar > Bar > .bar--indeterminate {
+            color: $playback-foreground;
+            background: $accent;
         }
 
         #cover-art {
@@ -178,6 +202,10 @@ class MusicApp(App):
             name=self._base_theme_name,
             primary=DEFAULT_ACCENT_COLOR,
             accent=DEFAULT_ACCENT_COLOR,
+            variables={
+                **self.current_theme.variables,
+                "playback-foreground": _contrast_text_color(DEFAULT_ACCENT_COLOR),
+            },
         )
         self.register_theme(self._base_theme)
         self.theme = self._base_theme_name
@@ -282,6 +310,10 @@ class MusicApp(App):
                 name=self._cover_theme_name,
                 primary=color,
                 accent=color,
+                variables={
+                    **self._base_theme.variables,
+                    "playback-foreground": _contrast_text_color(color),
+                },
             )
         )
         if self.theme == self._cover_theme_name:
