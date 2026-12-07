@@ -1,8 +1,10 @@
 from datetime import datetime
 
 from textual.app import App, ComposeResult
+from textual.coordinate import Coordinate
 from textual.widgets import Footer, Header, DataTable, ProgressBar, Static
 from textual.containers import Horizontal, Vertical
+from rich.text import Text
 
 from music_playa.interfaces import Library, Player
 from music_playa.models import Track, PlaybackState, PlaybackMode
@@ -26,8 +28,8 @@ def _format_duration(seconds: float) -> str:
 class MusicApp(App):
     BINDINGS = [
         ("k", "toggle_play", "Play/Pause"),
-        ("<", "next_track", "Next"),
-        (">", "previous_track", "Previous"),
+        (">", "next_track", "Next"),
+        ("<", "previous_track", "Previous"),
         ("S", "stop", "Stop"),
         ("m", "cycle_mode", "Mode"),
         ("f", "seek_forward", "4s+"),
@@ -84,13 +86,22 @@ class MusicApp(App):
         super().__init__()
         self.library = library
         self.player = player
+        self._tracks = library.tracks
+        self._highlighted_track_index: int | None = None
+        self._tracks_by_row_key: dict[str, Track] = {}
 
     def compose(self) -> ComposeResult:
-        song_list = DataTable(cursor_type="row")
+        song_list = DataTable(cursor_type="row", cursor_foreground_priority="renderable")
         song_list.add_columns("Name", "Artist", "Album", "Length")
-        for track in self.library.tracks:
+        for index, track in enumerate(self._tracks):
+            row_key = f"track-{index}"
+            self._tracks_by_row_key[row_key] = track
             song_list.add_row(
-                track.title, track.artist, track.album, _format_duration(track.duration)
+                track.title,
+                track.artist,
+                track.album,
+                _format_duration(track.duration),
+                key=row_key,
             )
         yield song_list
 
@@ -109,6 +120,7 @@ class MusicApp(App):
 
     def refresh_playback(self) -> None:
         track = self.player.current
+        self._refresh_song_list(track)
         title = track.title if track else "Nothing playing"
         self.query_one("#track-title", Static).update(title)
 
@@ -133,6 +145,47 @@ class MusicApp(App):
         self.query_one("#playback-status", Static).update(
             f"{playback_status}  |  Mode: {mode} | Volume: {round(self.player.volume * 100)}%"
         )
+
+    def on_data_table_row_selected(self, event: DataTable.RowSelected) -> None:
+        self.player.select(self._tracks_by_row_key[event.row_key])
+        self.player.play()
+
+    def _refresh_song_list(self, current_track: Track | None) -> None:
+        current_index = next(
+            (index for index, track in enumerate(self._tracks) if track is current_track),
+            None,
+        )
+        if current_index is None and current_track is not None:
+            current_index = next(
+                (index for index, track in enumerate(self._tracks) if track == current_track),
+                None,
+            )
+
+        if current_index == self._highlighted_track_index:
+            return
+
+        song_list = self.query_one(DataTable)
+        rows_to_update: list[int] = []
+        if self._highlighted_track_index is not None:
+            rows_to_update.append(self._highlighted_track_index)
+        if current_index is not None:
+            rows_to_update.append(current_index)
+
+        for row_index in rows_to_update:
+            track = self._tracks[row_index]
+            style = "green" if row_index == current_index else ""
+            for column_index, value in enumerate(
+                (
+                    track.title,
+                    track.artist,
+                    track.album,
+                    _format_duration(track.duration),
+                )
+            ):
+                song_list.update_cell_at(
+                    Coordinate(row_index, column_index), Text(value, style=style)
+                )
+        self._highlighted_track_index = current_index
 
     def action_toggle_play(self) -> None:
         if self.player.state == PlaybackState.PLAYING:
