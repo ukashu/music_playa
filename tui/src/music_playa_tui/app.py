@@ -1,6 +1,8 @@
+import colorsys
 import logging
 import math
 import time
+from dataclasses import replace
 from datetime import datetime
 from io import BytesIO
 
@@ -11,6 +13,7 @@ from rich.text import Text
 from textual.app import App, ComposeResult
 from textual.coordinate import Coordinate
 from textual.events import Resize
+from textual.theme import Theme
 from textual.widgets import Footer, Header, DataTable, ProgressBar, Static
 from textual.containers import Horizontal, Vertical
 
@@ -45,6 +48,39 @@ def _brighten_color(color: str, amount: float) -> str:
     return "#" + "".join(
         f"{round(channel + (255 - channel) * amount):02x}" for channel in channels
     )
+
+
+def _sample_accent_color(image: Image.Image) -> str | None:
+    square_image = ImageOps.fit(image, (64, 64)).convert("RGB")
+    quantized = square_image.quantize(
+        colors=24,
+        method=Image.Quantize.MEDIANCUT,
+        dither=Image.Dither.NONE,
+    )
+    palette = quantized.getpalette()
+    colors = quantized.getcolors(64 * 64)
+    if palette is None or colors is None:
+        return None
+
+    vibrant_colors: list[tuple[float, str]] = []
+    usable_colors: list[tuple[int, str]] = []
+    for count, palette_index in colors:
+        start = palette_index * 3
+        red, green, blue = palette[start : start + 3]
+        value = max(red, green, blue) / 255
+        saturation = colorsys.rgb_to_hsv(red / 255, green / 255, blue / 255)[1]
+        color = f"#{red:02x}{green:02x}{blue:02x}"
+
+        if value >= 0.18 and saturation >= 0.25:
+            vibrant_colors.append((count * saturation**1.5, color))
+        if 0.18 <= value <= 0.95:
+            usable_colors.append((count, color))
+
+    if vibrant_colors:
+        return max(vibrant_colors, key=lambda candidate: candidate[0])[1]
+    if usable_colors:
+        return max(usable_colors, key=lambda candidate: candidate[0])[1]
+    return None
 
 
 class MusicApp(App):
@@ -134,6 +170,10 @@ class MusicApp(App):
         self.library = library
         self.player = player
         self.visualizer = visualizer
+        self._base_theme_name = self.theme
+        self._base_theme: Theme = self.current_theme
+        self._cover_theme_name = "cover-art-accent"
+        self._accent_color: str | None = None
         self._tracks = library.tracks
         self._highlighted_track_index: int | None = None
         self._tracks_by_row_key: dict[str, Track] = {}
@@ -181,8 +221,8 @@ class MusicApp(App):
 
     def refresh_playback(self) -> None:
         track = self.player.current
-        self._refresh_song_list(track)
         self._refresh_cover(track, self.size.width)
+        self._refresh_song_list(track)
         self._refresh_visualizer()
         title = track.title if track else "Nothing playing"
         self.query_one("#track-title", Static).update(title)
@@ -214,6 +254,31 @@ class MusicApp(App):
             self._refresh_cover(self.player.current, event.size.width)
             self.call_after_refresh(self._refresh_visualizer)
 
+    def _set_accent_color(self, color: str | None) -> None:
+        if color is None:
+            if self._accent_color is None:
+                return
+            self._accent_color = None
+            if self.theme == self._cover_theme_name:
+                self.theme = self._base_theme_name
+            return
+
+        if color == self._accent_color:
+            return
+
+        self._accent_color = color
+        self.register_theme(
+            replace(
+                self._base_theme,
+                name=self._cover_theme_name,
+                primary=color,
+                accent=color,
+            )
+        )
+        if self.theme == self._cover_theme_name:
+            self.theme = self._base_theme_name
+        self.theme = self._cover_theme_name
+
     def _refresh_cover(self, track: Track | None, window_width: int) -> None:
         columns = window_width // 2
         if track == self._cover_track and columns == self._cover_columns:
@@ -227,18 +292,21 @@ class MusicApp(App):
         song_list.styles.height = "auto"
         self._cover_pixels = None
         if columns < 3:
+            self._set_accent_color(None)
             cover_widget.styles.height = 1
             cover_widget.update("")
             return
 
         data = self.library.cover(track) if track is not None else None
         if data is None:
+            self._set_accent_color(None)
             cover_widget.styles.height = 1
             cover_widget.update("No cover art")
             return
 
         try:
             with Image.open(BytesIO(data)) as image:
+                accent_color = _sample_accent_color(image)
                 square_image = ImageOps.fit(
                     image,
                     (columns, columns),
@@ -250,10 +318,12 @@ class MusicApp(App):
                 )
         except (OSError, ValueError) as error:
             logger.warning("Unable to render cover art for %s: %s", track.path, error)
+            self._set_accent_color(None)
             cover_widget.styles.height = 1
             cover_widget.update("Cover art unavailable")
             return
 
+        self._set_accent_color(accent_color)
         self._cover_pixels = [
             [(cell["character"], cell["full-hex-color"]) for cell in row]
             for row in ascii_rows
@@ -366,7 +436,10 @@ class MusicApp(App):
 
         for row_index in rows_to_update:
             track = self._tracks[row_index]
-            style = "green" if row_index == current_index else ""
+            if row_index == current_index:
+                style = self._accent_color or "green"
+            else:
+                style = ""
             for column_index, value in enumerate(
                 (
                     track.title,
