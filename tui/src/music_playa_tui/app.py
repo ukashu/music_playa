@@ -187,7 +187,7 @@ class MusicApp(App):
     def compose(self) -> ComposeResult:
         song_list = DataTable(
             cursor_type="row",
-            cursor_foreground_priority="renderable",
+            cursor_foreground_priority="css",
             id="song-list",
         )
         song_list.add_columns("Name", "Artist", "Album", "Length")
