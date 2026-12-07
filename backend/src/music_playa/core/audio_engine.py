@@ -21,8 +21,16 @@ class AudioEngine:
         self._volume = 1.0
 
         @self.player.event_callback("end-file")
-        def on_end_file(event: mpv.Event) -> None:
-            if self._playing and self._on_track_ended is not None:
+        def on_end_file(event: mpv.MpvEvent) -> None:
+            if (
+                event.data.reason
+                not in (
+                    mpv.MpvEventEndFile.ABORTED,
+                    mpv.MpvEventEndFile.RESTARTED,
+                )
+                and self._playing
+                and self._on_track_ended is not None
+            ):
                 self._playing = False
                 self._on_track_ended()
 

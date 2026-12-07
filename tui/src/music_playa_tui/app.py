@@ -412,6 +412,7 @@ class MusicApp(App):
     def on_data_table_row_selected(self, event: DataTable.RowSelected) -> None:
         self.player.select(self._tracks_by_row_key[event.row_key])
         self.player.play()
+        self._refresh_song_list(self.player.current)
 
     def _refresh_song_list(self, current_track: Track | None) -> None:
         current_index = next(
@@ -451,6 +452,8 @@ class MusicApp(App):
                 song_list.update_cell_at(
                     Coordinate(row_index, column_index), Text(value, style=style)
                 )
+        if current_index is not None:
+            song_list.move_cursor(row=current_index, column=0)
         self._highlighted_track_index = current_index
 
     def action_toggle_play(self) -> None:
@@ -464,9 +467,11 @@ class MusicApp(App):
 
     def action_next_track(self) -> None:
         self.player.next()
+        self._refresh_song_list(self.player.current)
 
     def action_previous_track(self) -> None:
         self.player.previous()
+        self._refresh_song_list(self.player.current)
 
     def action_cycle_mode(self) -> None:
         self.player.mode = _next_value(MODES, self.player.mode)

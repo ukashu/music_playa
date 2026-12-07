@@ -1,5 +1,6 @@
 import locale
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -110,6 +111,10 @@ def _seeks(fake: _FakeMPV) -> list[tuple[object, ...]]:
     return [call for call in fake.calls if call[0] == "seek"]
 
 
+def _end_file_event(reason: int) -> SimpleNamespace:
+    return SimpleNamespace(data=SimpleNamespace(reason=reason))
+
+
 def test_end_of_file_ends_a_playing_track(monkeypatch) -> None:
     engine, fake = _engine(monkeypatch)
     ended: list[int] = []
@@ -117,12 +122,13 @@ def test_end_of_file_ends_a_playing_track(monkeypatch) -> None:
     engine.load(Path("a.mp3"))
     engine.play()
 
-    fake.callbacks["end-file"](None)
+    eof = _end_file_event(audio_engine.mpv.MpvEventEndFile.EOF)
+    fake.callbacks["end-file"](eof)
 
     assert ended == [1]
     assert not engine.is_playing
     # The track is no longer playing, so a second event is not a second ending.
-    fake.callbacks["end-file"](None)
+    fake.callbacks["end-file"](eof)
     assert ended == [1]
 
 
@@ -132,9 +138,33 @@ def test_end_of_file_while_not_playing_is_ignored(monkeypatch) -> None:
     engine.set_track_ended_callback(lambda: ended.append(1))
     engine.load(Path("a.mp3"))
 
-    fake.callbacks["end-file"](None)
+    fake.callbacks["end-file"](
+        _end_file_event(audio_engine.mpv.MpvEventEndFile.EOF)
+    )
 
     assert ended == []
+
+
+@pytest.mark.parametrize(
+    "reason",
+    [
+        audio_engine.mpv.MpvEventEndFile.ABORTED,
+        audio_engine.mpv.MpvEventEndFile.RESTARTED,
+    ],
+)
+def test_old_track_end_event_does_not_end_the_new_track(monkeypatch, reason: int) -> None:
+    engine, fake = _engine(monkeypatch)
+    ended: list[int] = []
+    engine.set_track_ended_callback(lambda: ended.append(1))
+    engine.load(Path("old.mp3"))
+    engine.play()
+
+    engine.load(Path("new.mp3"))
+    engine.play()
+    fake.callbacks["end-file"](_end_file_event(reason))
+
+    assert ended == []
+    assert engine.is_playing
 
 
 def test_end_of_file_without_a_callback_changes_nothing(monkeypatch) -> None:
@@ -142,7 +172,9 @@ def test_end_of_file_without_a_callback_changes_nothing(monkeypatch) -> None:
     engine.load(Path("a.mp3"))
     engine.play()
 
-    fake.callbacks["end-file"](None)
+    fake.callbacks["end-file"](
+        _end_file_event(audio_engine.mpv.MpvEventEndFile.EOF)
+    )
 
     assert engine.is_playing
 
