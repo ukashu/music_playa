@@ -29,6 +29,8 @@ VISUALIZER_BAR_STEP = 2
 VISUALIZER_BRIGHTNESS = 0.75
 VISUALIZER_ATTACK_SECONDS = 0.08
 VISUALIZER_RELEASE_SECONDS = 0.35
+DEFAULT_ACCENT_COLOR = "#f2f0e8"
+NO_COVER_COLOR = "#808080"
 
 
 def _next_value[T](values: list[T], current: T) -> T:
@@ -170,8 +172,15 @@ class MusicApp(App):
         self.library = library
         self.player = player
         self.visualizer = visualizer
-        self._base_theme_name = self.theme
-        self._base_theme: Theme = self.current_theme
+        self._base_theme_name = "music-playa-default"
+        self._base_theme: Theme = replace(
+            self.current_theme,
+            name=self._base_theme_name,
+            primary=DEFAULT_ACCENT_COLOR,
+            accent=DEFAULT_ACCENT_COLOR,
+        )
+        self.register_theme(self._base_theme)
+        self.theme = self._base_theme_name
         self._cover_theme_name = "cover-art-accent"
         self._accent_color: str | None = None
         self._tracks = library.tracks
@@ -280,7 +289,7 @@ class MusicApp(App):
         self.theme = self._cover_theme_name
 
     def _refresh_cover(self, track: Track | None, window_width: int) -> None:
-        columns = window_width // 2
+        columns = max(1, window_width // 2)
         if track == self._cover_track and columns == self._cover_columns:
             return
 
@@ -288,20 +297,14 @@ class MusicApp(App):
         self._cover_columns = columns
         cover_widget = self.query_one("#cover-art", Static)
         song_list = self.query_one("#song-list", DataTable)
-        cover_widget.styles.width = columns
-        song_list.styles.height = "auto"
         self._cover_pixels = None
         if columns < 3:
-            self._set_accent_color(None)
-            cover_widget.styles.height = 1
-            cover_widget.update("")
+            self._set_placeholder_cover(columns, "NOCOVERART")
             return
 
         data = self.library.cover(track) if track is not None else None
         if data is None:
-            self._set_accent_color(None)
-            cover_widget.styles.height = 1
-            cover_widget.update("No cover art")
+            self._set_placeholder_cover(columns, "NOCOVERART")
             return
 
         try:
@@ -318,9 +321,7 @@ class MusicApp(App):
                 )
         except (OSError, ValueError) as error:
             logger.warning("Unable to render cover art for %s: %s", track.path, error)
-            self._set_accent_color(None)
-            cover_widget.styles.height = 1
-            cover_widget.update("Cover art unavailable")
+            self._set_placeholder_cover(columns, "COVERARTERROR")
             return
 
         self._set_accent_color(accent_color)
@@ -331,6 +332,21 @@ class MusicApp(App):
         cover_height = max(1, len(self._cover_pixels))
         cover_widget.styles.height = cover_height
         song_list.styles.height = cover_height
+        self._render_cover()
+
+    def _set_placeholder_cover(self, columns: int, label: str) -> None:
+        self._set_accent_color(None)
+        cover_widget = self.query_one("#cover-art", Static)
+        song_list = self.query_one("#song-list", DataTable)
+        height = max(1, round(columns / COVER_ART_WIDTH_RATIO))
+        cover_widget.styles.width = columns
+        cover_widget.styles.height = height
+        repeated_label = (label * ((columns + len(label) - 1) // len(label)))[:columns]
+        self._cover_pixels = [
+            [(character, NO_COVER_COLOR) for character in repeated_label]
+            for _ in range(height)
+        ]
+        song_list.styles.height = height
         self._render_cover()
 
     def _refresh_visualizer(self) -> None:
@@ -438,7 +454,7 @@ class MusicApp(App):
         for row_index in rows_to_update:
             track = self._tracks[row_index]
             if row_index == current_index:
-                style = self._accent_color or "green"
+                style = self._accent_color or DEFAULT_ACCENT_COLOR
             else:
                 style = ""
             for column_index, value in enumerate(
