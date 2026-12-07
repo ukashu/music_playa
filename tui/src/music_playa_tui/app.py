@@ -72,7 +72,7 @@ class MusicApp(App):
 
         #library-content {
             width: 1fr;
-            height: 1fr;
+            height: auto;
         }
 
         #playback {
@@ -88,12 +88,12 @@ class MusicApp(App):
 
         #cover-panel {
             width: auto;
-            height: 1fr;
+            height: auto;
         }
 
         DataTable {
             width: 1fr;
-            height: 1fr;
+            height: auto;
         }
 
         #track-title {
@@ -145,7 +145,11 @@ class MusicApp(App):
         self._visualizer_top_only = False
 
     def compose(self) -> ComposeResult:
-        song_list = DataTable(cursor_type="row", cursor_foreground_priority="renderable")
+        song_list = DataTable(
+            cursor_type="row",
+            cursor_foreground_priority="renderable",
+            id="song-list",
+        )
         song_list.add_columns("Name", "Artist", "Album", "Length")
         for index, track in enumerate(self._tracks):
             row_key = f"track-{index}"
@@ -218,7 +222,9 @@ class MusicApp(App):
         self._cover_track = track
         self._cover_columns = columns
         cover_widget = self.query_one("#cover-art", Static)
+        song_list = self.query_one("#song-list", DataTable)
         cover_widget.styles.width = columns
+        song_list.styles.height = "auto"
         self._cover_pixels = None
         if columns < 3:
             cover_widget.styles.height = 1
@@ -252,7 +258,9 @@ class MusicApp(App):
             [(cell["character"], cell["full-hex-color"]) for cell in row]
             for row in ascii_rows
         ]
-        cover_widget.styles.height = max(1, len(self._cover_pixels))
+        cover_height = max(1, len(self._cover_pixels))
+        cover_widget.styles.height = cover_height
+        song_list.styles.height = cover_height
         self._render_cover()
 
     def _refresh_visualizer(self) -> None:
