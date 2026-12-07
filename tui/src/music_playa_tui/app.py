@@ -46,6 +46,7 @@ class MusicApp(App):
         ("b", "seek_backward", "4s-"),
         ("l", "volume_up", "VOL+"),
         ("q", "volume_down", "VOL-"),
+        ("v", "toggle_visualizer_mode", "Visualizer mode"),
     ]
     CSS = """
         Screen {
@@ -132,6 +133,7 @@ class MusicApp(App):
         self._tracks_by_row_key: dict[str, Track] = {}
         self._cover_track: Track | None = None
         self._cover_columns: int | None = None
+        self._visualizer_top_only = False
 
     def compose(self) -> ComposeResult:
         song_list = DataTable(cursor_type="row", cursor_foreground_priority="renderable")
@@ -263,7 +265,10 @@ class MusicApp(App):
         if width <= 0 or height <= 0:
             return
 
-        bar_count = min((width + 1) // 2, len(bands))
+        bar_count = min(
+            width if self._visualizer_top_only else (width + 1) // 2,
+            len(bands),
+        )
         bar_heights: list[int] = []
         for index in range(bar_count):
             start = index * len(bands) // bar_count
@@ -274,16 +279,23 @@ class MusicApp(App):
         bars = Text()
         for row in range(height):
             for index, bar_height in enumerate(bar_heights):
-                if bar_height >= height - row:
+                if self._visualizer_top_only:
+                    is_peak = bar_height == height - row
+                    bars.append("_" if is_peak else " ", style="bold green" if is_peak else "")
+                elif bar_height >= height - row:
                     bars.append(VISUALIZER_BLOCK, style="green")
                 else:
                     bars.append(" ")
-                if index + 1 < bar_count:
+                if not self._visualizer_top_only and index + 1 < bar_count:
                     bars.append(VISUALIZER_SEPARATOR)
             if row + 1 < height:
                 bars.append("\n")
 
         visualizer_widget.update(bars)
+
+    def action_toggle_visualizer_mode(self) -> None:
+        self._visualizer_top_only = not self._visualizer_top_only
+        self._refresh_visualizer()
 
     def on_data_table_row_selected(self, event: DataTable.RowSelected) -> None:
         self.player.select(self._tracks_by_row_key[event.row_key])
