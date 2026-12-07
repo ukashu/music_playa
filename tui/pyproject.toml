@@ -10,6 +10,8 @@ requires-python = ">=3.15"
 dependencies = [
     "textual",
     "python-dotenv",
+    "ascii-magic",
+    "pillow",
 ]
 
 [project.scripts]

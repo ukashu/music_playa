@@ -1,17 +1,25 @@
+import logging
 from datetime import datetime
+from io import BytesIO
+
+from ascii_magic import AsciiArt
+from PIL import Image, ImageOps
+from rich.text import Text
 
 from textual.app import App, ComposeResult
 from textual.coordinate import Coordinate
+from textual.events import Resize
 from textual.widgets import Footer, Header, DataTable, ProgressBar, Static
 from textual.containers import Horizontal, Vertical
-from rich.text import Text
 
 from music_playa.interfaces import Library, Player
 from music_playa.models import Track, PlaybackState, PlaybackMode
 
+logger = logging.getLogger(__name__)
 MODES = [PlaybackMode.IN_ORDER, PlaybackMode.SHUFFLE]
 SEEK_STEP_SECONDS = 4.0
 VOLUME_STEP = 0.05
+COVER_ART_WIDTH_RATIO = 2.2
 
 
 def _next_value[T](values: list[T], current: T) -> T:
@@ -42,13 +50,30 @@ class MusicApp(App):
             align: left top;
         }
 
-        DataTable {
+        #main-content {
             width: 1fr;
+            height: 1fr;
+        }
+
+        #library-content {
+            width: 1fr;
+            height: 1fr;
         }
 
         #playback {
             width: 1fr;
             height: auto;
+        }
+
+        #cover-art {
+            width: 1;
+            height: 1;
+            content-align: center middle;
+        }
+
+        DataTable {
+            width: 1fr;
+            height: 1fr;
         }
 
         #track-title {
@@ -89,6 +114,8 @@ class MusicApp(App):
         self._tracks = library.tracks
         self._highlighted_track_index: int | None = None
         self._tracks_by_row_key: dict[str, Track] = {}
+        self._cover_track: Track | None = None
+        self._cover_columns: int | None = None
 
     def compose(self) -> ComposeResult:
         song_list = DataTable(cursor_type="row", cursor_foreground_priority="renderable")
@@ -103,14 +130,16 @@ class MusicApp(App):
                 _format_duration(track.duration),
                 key=row_key,
             )
-        yield song_list
-
-        with Vertical(id="playback"):
-            yield Static("Nothing playing", id="track-title")
-            with Horizontal(id="track-progress"):
-                yield ProgressBar(total=1, show_percentage=False, show_eta=False, id="track-progress-bar")
-                yield Static("00:00 / 00:00", id="track-progress-text")
-            yield Static("", id="playback-status")
+        with Vertical(id="main-content"):
+            with Horizontal(id="library-content"):
+                yield Static("No cover art", id="cover-art")
+                yield song_list
+            with Vertical(id="playback"):
+                yield Static("Nothing playing", id="track-title")
+                with Horizontal(id="track-progress"):
+                    yield ProgressBar(total=1, show_percentage=False, show_eta=False, id="track-progress-bar")
+                    yield Static("00:00 / 00:00", id="track-progress-text")
+                yield Static("", id="playback-status")
 
         yield Footer()
 
@@ -121,6 +150,7 @@ class MusicApp(App):
     def refresh_playback(self) -> None:
         track = self.player.current
         self._refresh_song_list(track)
+        self._refresh_cover(track, self.size.width)
         title = track.title if track else "Nothing playing"
         self.query_one("#track-title", Static).update(title)
 
@@ -145,6 +175,49 @@ class MusicApp(App):
         self.query_one("#playback-status", Static).update(
             f"{playback_status}  |  Mode: {mode} | Volume: {round(self.player.volume * 100)}%"
         )
+
+    def on_resize(self, event: Resize) -> None:
+        if self.is_mounted:
+            self._refresh_cover(self.player.current, event.size.width)
+
+    def _refresh_cover(self, track: Track | None, window_width: int) -> None:
+        columns = window_width // 2
+        if track == self._cover_track and columns == self._cover_columns:
+            return
+
+        self._cover_track = track
+        self._cover_columns = columns
+        cover_widget = self.query_one("#cover-art", Static)
+        cover_widget.styles.width = columns
+        if columns < 3:
+            cover_widget.styles.height = 1
+            cover_widget.update("")
+            return
+
+        data = self.library.cover(track) if track is not None else None
+        if data is None:
+            cover_widget.styles.height = 1
+            cover_widget.update("No cover art")
+            return
+
+        try:
+            with Image.open(BytesIO(data)) as image:
+                square_image = ImageOps.fit(
+                    image,
+                    (columns, columns),
+                )
+                ascii_art = AsciiArt.from_pillow_image(square_image).to_ascii(
+                    columns=columns,
+                    width_ratio=COVER_ART_WIDTH_RATIO,
+                )
+        except (OSError, ValueError) as error:
+            logger.warning("Unable to render cover art for %s: %s", track.path, error)
+            cover_widget.styles.height = 1
+            cover_widget.update("Cover art unavailable")
+            return
+
+        cover_widget.styles.height = max(1, len(ascii_art.splitlines()))
+        cover_widget.update(Text.from_ansi(ascii_art))
 
     def on_data_table_row_selected(self, event: DataTable.RowSelected) -> None:
         self.player.select(self._tracks_by_row_key[event.row_key])
