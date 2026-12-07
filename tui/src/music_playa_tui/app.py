@@ -206,9 +206,10 @@ class MusicApp(App):
                     image,
                     (columns, columns),
                 )
-                ascii_art = AsciiArt.from_pillow_image(square_image).to_ascii(
+                ascii_rows = AsciiArt.from_pillow_image(square_image).to_character_list(
                     columns=columns,
                     width_ratio=COVER_ART_WIDTH_RATIO,
+                    full_color=True,
                 )
         except (OSError, ValueError) as error:
             logger.warning("Unable to render cover art for %s: %s", track.path, error)
@@ -216,8 +217,15 @@ class MusicApp(App):
             cover_widget.update("Cover art unavailable")
             return
 
-        cover_widget.styles.height = max(1, len(ascii_art.splitlines()))
-        cover_widget.update(Text.from_ansi(ascii_art))
+        ascii_art = Text()
+        for row_index, row in enumerate(ascii_rows):
+            for cell in row:
+                ascii_art.append(cell["character"], style=cell["full-hex-color"])
+            if row_index + 1 < len(ascii_rows):
+                ascii_art.append("\n")
+
+        cover_widget.styles.height = max(1, len(ascii_rows))
+        cover_widget.update(ascii_art)
 
     def on_data_table_row_selected(self, event: DataTable.RowSelected) -> None:
         self.player.select(self._tracks_by_row_key[event.row_key])
