@@ -12,7 +12,7 @@ from textual.events import Resize
 from textual.widgets import Footer, Header, DataTable, ProgressBar, Static
 from textual.containers import Horizontal, Vertical
 
-from music_playa.interfaces import Library, Player
+from music_playa.interfaces import Library, Player, Visualizer
 from music_playa.models import Track, PlaybackState, PlaybackMode
 
 logger = logging.getLogger(__name__)
@@ -20,6 +20,8 @@ MODES = [PlaybackMode.IN_ORDER, PlaybackMode.SHUFFLE]
 SEEK_STEP_SECONDS = 4.0
 VOLUME_STEP = 0.05
 COVER_ART_WIDTH_RATIO = 2.2
+VISUALIZER_BLOCK = "█"
+VISUALIZER_SEPARATOR = "\u2009"
 
 
 def _next_value[T](values: list[T], current: T) -> T:
@@ -71,6 +73,17 @@ class MusicApp(App):
             content-align: center middle;
         }
 
+        #cover-panel {
+            width: auto;
+            height: 1fr;
+        }
+
+        #visualizer {
+            width: 1;
+            height: 1fr;
+            content-align: center middle;
+        }
+
         DataTable {
             width: 1fr;
             height: 1fr;
@@ -107,10 +120,13 @@ class MusicApp(App):
         }
     """
 
-    def __init__(self, player: Player, library: Library):
+    def __init__(
+        self, player: Player, library: Library, visualizer: Visualizer | None = None
+    ):
         super().__init__()
         self.library = library
         self.player = player
+        self.visualizer = visualizer
         self._tracks = library.tracks
         self._highlighted_track_index: int | None = None
         self._tracks_by_row_key: dict[str, Track] = {}
@@ -132,7 +148,9 @@ class MusicApp(App):
             )
         with Vertical(id="main-content"):
             with Horizontal(id="library-content"):
-                yield Static("No cover art", id="cover-art")
+                with Vertical(id="cover-panel"):
+                    yield Static("No cover art", id="cover-art")
+                    yield Static("", id="visualizer")
                 yield song_list
             with Vertical(id="playback"):
                 yield Static("Nothing playing", id="track-title")
@@ -151,6 +169,7 @@ class MusicApp(App):
         track = self.player.current
         self._refresh_song_list(track)
         self._refresh_cover(track, self.size.width)
+        self._refresh_visualizer()
         title = track.title if track else "Nothing playing"
         self.query_one("#track-title", Static).update(title)
 
@@ -179,6 +198,7 @@ class MusicApp(App):
     def on_resize(self, event: Resize) -> None:
         if self.is_mounted:
             self._refresh_cover(self.player.current, event.size.width)
+            self.call_after_refresh(self._refresh_visualizer)
 
     def _refresh_cover(self, track: Track | None, window_width: int) -> None:
         columns = window_width // 2
@@ -189,6 +209,7 @@ class MusicApp(App):
         self._cover_columns = columns
         cover_widget = self.query_one("#cover-art", Static)
         cover_widget.styles.width = columns
+        self.query_one("#visualizer", Static).styles.width = columns
         if columns < 3:
             cover_widget.styles.height = 1
             cover_widget.update("")
@@ -226,6 +247,43 @@ class MusicApp(App):
 
         cover_widget.styles.height = max(1, len(ascii_rows))
         cover_widget.update(ascii_art)
+
+    def _refresh_visualizer(self) -> None:
+        if self.visualizer is None:
+            return
+
+        bands = self.visualizer.bands()
+        visualizer_widget = self.query_one("#visualizer", Static)
+        if not bands:
+            visualizer_widget.update("")
+            return
+
+        width = visualizer_widget.size.width
+        height = visualizer_widget.size.height
+        if width <= 0 or height <= 0:
+            return
+
+        bar_count = min((width + 1) // 2, len(bands))
+        bar_heights: list[int] = []
+        for index in range(bar_count):
+            start = index * len(bands) // bar_count
+            end = (index + 1) * len(bands) // bar_count
+            level = min(max(max(bands[start:end]), 0.0), 1.0)
+            bar_heights.append(round(level * height))
+
+        bars = Text()
+        for row in range(height):
+            for index, bar_height in enumerate(bar_heights):
+                if bar_height >= height - row:
+                    bars.append(VISUALIZER_BLOCK, style="green")
+                else:
+                    bars.append(" ")
+                if index + 1 < bar_count:
+                    bars.append(VISUALIZER_SEPARATOR)
+            if row + 1 < height:
+                bars.append("\n")
+
+        visualizer_widget.update(bars)
 
     def on_data_table_row_selected(self, event: DataTable.RowSelected) -> None:
         self.player.select(self._tracks_by_row_key[event.row_key])

@@ -18,7 +18,7 @@ def main() -> None:
 
     player, library, visualizer = create_app(music_dir)
 
-    app = MusicApp(player, library)
+    app = MusicApp(player, library, visualizer)
     app.run()
 
 if __name__ == "__main__":
