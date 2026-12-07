@@ -32,6 +32,7 @@ VISUALIZER_ATTACK_SECONDS = 0.08
 VISUALIZER_RELEASE_SECONDS = 0.35
 DEFAULT_ACCENT_COLOR = "#f2f0e8"
 NO_COVER_COLOR = "#808080"
+TITLE_SCROLL_GAP = 2
 
 
 def _next_value[T](values: list[T], current: T) -> T:
@@ -316,10 +317,20 @@ class MusicApp(App):
         if viewport_width <= 0:
             return
 
-        self._title_scroll_cycle = cell_len(self._track_title) + viewport_width
+        self._title_scroll_cycle = (
+            cell_len(self._track_title) + 2 * TITLE_SCROLL_GAP + 1
+        )
         self._title_scroll_view_width = viewport_width
-        ticker_segment = self._track_title + " " * viewport_width
-        title_widget.update(ticker_segment * 3)
+        ticker_segment = (
+            f"{self._track_title}{' ' * TITLE_SCROLL_GAP}|"
+            f"{' ' * TITLE_SCROLL_GAP}"
+        )
+        repeats = (
+            (viewport_width + self._title_scroll_cycle - 1)
+            // self._title_scroll_cycle
+            + 2
+        )
+        title_widget.update(ticker_segment * repeats)
         self._title_scroll_offset = 0
         scroll_widget.scroll_to(x=self._title_scroll_offset, animate=False)
 
