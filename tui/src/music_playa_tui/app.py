@@ -1,4 +1,6 @@
 import logging
+import math
+import time
 from datetime import datetime
 from io import BytesIO
 
@@ -20,8 +22,10 @@ MODES = [PlaybackMode.IN_ORDER, PlaybackMode.SHUFFLE]
 SEEK_STEP_SECONDS = 4.0
 VOLUME_STEP = 0.05
 COVER_ART_WIDTH_RATIO = 2.2
-VISUALIZER_BLOCK = "█"
-VISUALIZER_SEPARATOR = "\u2009"
+VISUALIZER_BAR_STEP = 2
+VISUALIZER_BRIGHTNESS = 0.75
+VISUALIZER_ATTACK_SECONDS = 0.08
+VISUALIZER_RELEASE_SECONDS = 0.35
 
 
 def _next_value[T](values: list[T], current: T) -> T:
@@ -33,6 +37,14 @@ def _format_duration(seconds: float) -> str:
     hours, remainder = divmod(total_seconds, 3600)
     minutes, seconds = divmod(remainder, 60)
     return f"{minutes:02}:{seconds:02}"
+
+
+def _brighten_color(color: str, amount: float) -> str:
+    amount = min(max(amount, 0.0), 1.0)
+    channels = [int(color[index : index + 2], 16) for index in (1, 3, 5)]
+    return "#" + "".join(
+        f"{round(channel + (255 - channel) * amount):02x}" for channel in channels
+    )
 
 
 class MusicApp(App):
@@ -77,12 +89,6 @@ class MusicApp(App):
         #cover-panel {
             width: auto;
             height: 1fr;
-        }
-
-        #visualizer {
-            width: 1;
-            height: 1fr;
-            content-align: center middle;
         }
 
         DataTable {
@@ -133,6 +139,9 @@ class MusicApp(App):
         self._tracks_by_row_key: dict[str, Track] = {}
         self._cover_track: Track | None = None
         self._cover_columns: int | None = None
+        self._cover_pixels: list[list[tuple[str, str]]] | None = None
+        self._visualizer_levels: list[float] = []
+        self._visualizer_last_update: float | None = None
         self._visualizer_top_only = False
 
     def compose(self) -> ComposeResult:
@@ -152,7 +161,6 @@ class MusicApp(App):
             with Horizontal(id="library-content"):
                 with Vertical(id="cover-panel"):
                     yield Static("No cover art", id="cover-art")
-                    yield Static("", id="visualizer")
                 yield song_list
             with Vertical(id="playback"):
                 yield Static("Nothing playing", id="track-title")
@@ -211,7 +219,7 @@ class MusicApp(App):
         self._cover_columns = columns
         cover_widget = self.query_one("#cover-art", Static)
         cover_widget.styles.width = columns
-        self.query_one("#visualizer", Static).styles.width = columns
+        self._cover_pixels = None
         if columns < 3:
             cover_widget.styles.height = 1
             cover_widget.update("")
@@ -240,58 +248,84 @@ class MusicApp(App):
             cover_widget.update("Cover art unavailable")
             return
 
-        ascii_art = Text()
-        for row_index, row in enumerate(ascii_rows):
-            for cell in row:
-                ascii_art.append(cell["character"], style=cell["full-hex-color"])
-            if row_index + 1 < len(ascii_rows):
-                ascii_art.append("\n")
-
-        cover_widget.styles.height = max(1, len(ascii_rows))
-        cover_widget.update(ascii_art)
+        self._cover_pixels = [
+            [(cell["character"], cell["full-hex-color"]) for cell in row]
+            for row in ascii_rows
+        ]
+        cover_widget.styles.height = max(1, len(self._cover_pixels))
+        self._render_cover()
 
     def _refresh_visualizer(self) -> None:
-        if self.visualizer is None:
+        if self.visualizer is None or self._cover_pixels is None:
             return
 
         bands = self.visualizer.bands()
-        visualizer_widget = self.query_one("#visualizer", Static)
         if not bands:
-            visualizer_widget.update("")
-            return
+            bands = [0.0] * len(self._visualizer_levels)
+            if not bands:
+                return
 
-        width = visualizer_widget.size.width
-        height = visualizer_widget.size.height
-        if width <= 0 or height <= 0:
-            return
-
-        bar_count = min(
-            width if self._visualizer_top_only else (width + 1) // 2,
-            len(bands),
+        now = time.monotonic()
+        elapsed = (
+            0.1
+            if self._visualizer_last_update is None
+            else max(now - self._visualizer_last_update, 0.0)
         )
-        bar_heights: list[int] = []
+        self._visualizer_last_update = now
+
+        if len(self._visualizer_levels) != len(bands):
+            self._visualizer_levels = [0.0] * len(bands)
+        for index, target in enumerate(bands):
+            current = self._visualizer_levels[index]
+            target = min(max(target, 0.0), 1.0)
+            easing_time = (
+                VISUALIZER_ATTACK_SECONDS
+                if target > current
+                else VISUALIZER_RELEASE_SECONDS
+            )
+            progress = 1.0 - math.exp(-elapsed / easing_time)
+            self._visualizer_levels[index] = current + (target - current) * progress
+
+        self._render_cover()
+
+    def _render_cover(self) -> None:
+        if self._cover_pixels is None:
+            return
+
+        height = len(self._cover_pixels)
+        width = len(self._cover_pixels[0])
+        bar_step = 1 if self._visualizer_top_only else VISUALIZER_BAR_STEP
+        bar_count = min(
+            (width + bar_step - 1) // bar_step, len(self._visualizer_levels)
+        )
+        bar_levels: list[tuple[int, float]] = []
         for index in range(bar_count):
-            start = index * len(bands) // bar_count
-            end = (index + 1) * len(bands) // bar_count
-            level = min(max(max(bands[start:end]), 0.0), 1.0)
-            bar_heights.append(round(level * height))
+            start = index * len(self._visualizer_levels) // bar_count
+            end = (index + 1) * len(self._visualizer_levels) // bar_count
+            level = max(self._visualizer_levels[start:end])
+            bar_levels.append(
+                (round(level * height), level * VISUALIZER_BRIGHTNESS)
+            )
 
-        bars = Text()
-        for row in range(height):
-            for index, bar_height in enumerate(bar_heights):
-                if self._visualizer_top_only:
-                    is_peak = bar_height == height - row
-                    bars.append("_" if is_peak else " ", style="bold green" if is_peak else "")
-                elif bar_height >= height - row:
-                    bars.append(VISUALIZER_BLOCK, style="green")
-                else:
-                    bars.append(" ")
-                if not self._visualizer_top_only and index + 1 < bar_count:
-                    bars.append(VISUALIZER_SEPARATOR)
-            if row + 1 < height:
-                bars.append("\n")
+        art = Text()
+        for row_index, row in enumerate(self._cover_pixels):
+            for column_index, (character, base_color) in enumerate(row):
+                bar_index = column_index // bar_step
+                color = base_color
+                is_bar_column = column_index % bar_step == 0
+                if is_bar_column and bar_index < bar_count:
+                    bar_height, brightness = bar_levels[bar_index]
+                    in_bar = row_index >= height - bar_height
+                    is_peak = row_index == height - bar_height
+                    if bar_height > 0 and (
+                        in_bar if not self._visualizer_top_only else is_peak
+                    ):
+                        color = _brighten_color(base_color, brightness)
+                art.append(character, style=color)
+            if row_index + 1 < height:
+                art.append("\n")
 
-        visualizer_widget.update(bars)
+        self.query_one("#cover-art", Static).update(art)
 
     def action_toggle_visualizer_mode(self) -> None:
         self._visualizer_top_only = not self._visualizer_top_only
