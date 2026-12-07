@@ -33,6 +33,7 @@ VISUALIZER_RELEASE_SECONDS = 0.35
 DEFAULT_ACCENT_COLOR = "#f2f0e8"
 NO_COVER_COLOR = "#808080"
 TITLE_SCROLL_GAP = 2
+ACCENT_TEXT_MIN_LUMINANCE = 0.22
 
 
 def _next_value[T](values: list[T], current: T) -> T:
@@ -54,18 +55,38 @@ def _brighten_color(color: str, amount: float) -> str:
     )
 
 
-def _contrast_text_color(color: str) -> str:
+def _relative_luminance(color: str) -> float:
     channels = [int(color[index : index + 2], 16) / 255 for index in (1, 3, 5)]
     linear_channels = [
         channel / 12.92 if channel <= 0.04045 else ((channel + 0.055) / 1.055) ** 2.4
         for channel in channels
     ]
-    luminance = (
+    return (
         0.2126 * linear_channels[0]
         + 0.7152 * linear_channels[1]
         + 0.0722 * linear_channels[2]
     )
-    return "#000000" if luminance > 0.179 else "#ffffff"
+
+
+def _lighten_accent_for_text(color: str) -> str:
+    if _relative_luminance(color) >= ACCENT_TEXT_MIN_LUMINANCE:
+        return color
+
+    low, high = 0.0, 1.0
+    for _ in range(12):
+        amount = (low + high) / 2
+        if (
+            _relative_luminance(_brighten_color(color, amount))
+            < ACCENT_TEXT_MIN_LUMINANCE
+        ):
+            low = amount
+        else:
+            high = amount
+    return _brighten_color(color, high)
+
+
+def _contrast_text_color(color: str) -> str:
+    return "#000000" if _relative_luminance(color) > 0.179 else "#ffffff"
 
 
 def _sample_accent_color(image: Image.Image) -> str | None:
@@ -133,7 +154,7 @@ class MusicApp(App):
             width: 1fr;
             height: 1fr;
             align: center middle;
-            background: $accent;
+            background: $playback-background;
             color: $playback-foreground;
         }
 
@@ -141,7 +162,7 @@ class MusicApp(App):
         #track-progress-bar > Bar > .bar--complete,
         #track-progress-bar > Bar > .bar--indeterminate {
             color: $playback-foreground;
-            background: $accent;
+            background: $playback-background;
         }
 
         #cover-art {
@@ -213,6 +234,7 @@ class MusicApp(App):
             accent=DEFAULT_ACCENT_COLOR,
             variables={
                 **self.current_theme.variables,
+                "playback-background": DEFAULT_ACCENT_COLOR,
                 "playback-foreground": _contrast_text_color(DEFAULT_ACCENT_COLOR),
             },
         )
@@ -220,6 +242,7 @@ class MusicApp(App):
         self.theme = self._base_theme_name
         self._cover_theme_name = "cover-art-accent"
         self._accent_color: str | None = None
+        self._accent_text_color: str | None = None
         self._tracks = library.tracks
         self._highlighted_track_index: int | None = None
         self._tracks_by_row_key: dict[str, Track] = {}
@@ -356,6 +379,7 @@ class MusicApp(App):
             if self._accent_color is None:
                 return
             self._accent_color = None
+            self._accent_text_color = None
             if self.theme == self._cover_theme_name:
                 self.theme = self._base_theme_name
             return
@@ -364,14 +388,16 @@ class MusicApp(App):
             return
 
         self._accent_color = color
+        self._accent_text_color = _lighten_accent_for_text(color)
         self.register_theme(
             replace(
                 self._base_theme,
                 name=self._cover_theme_name,
-                primary=color,
-                accent=color,
+                primary=self._accent_text_color,
+                accent=self._accent_text_color,
                 variables={
                     **self._base_theme.variables,
+                    "playback-background": color,
                     "playback-foreground": _contrast_text_color(color),
                 },
             )
@@ -547,7 +573,7 @@ class MusicApp(App):
         for row_index in rows_to_update:
             track = self._tracks[row_index]
             if row_index == current_index:
-                style = self._accent_color or DEFAULT_ACCENT_COLOR
+                style = self._accent_text_color or DEFAULT_ACCENT_COLOR
             else:
                 style = ""
             for column_index, value in enumerate(
