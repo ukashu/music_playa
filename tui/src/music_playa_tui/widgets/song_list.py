@@ -47,6 +47,35 @@ class SongList(DataTable):
         self.post_message(self.TrackSelected(self._tracks_by_row_key[event.row_key]))
         event.stop()
 
+    def action_cursor_right(self) -> None:
+        self._scroll_to_adjacent_column(1)
+
+    def action_cursor_left(self) -> None:
+        self._scroll_to_adjacent_column(-1)
+
+    def _scroll_to_adjacent_column(self, direction: int) -> None:
+        column_starts = [0]
+        for column in self.ordered_columns[:-1]:
+            column_starts.append(
+                column_starts[-1] + column.get_render_width(self)
+            )
+
+        if direction > 0:
+            target = next(
+                (start for start in column_starts if start > self.scroll_x),
+                self.max_scroll_x,
+            )
+        else:
+            target = next(
+                (start for start in reversed(column_starts) if start < self.scroll_x),
+                0,
+            )
+
+        self.scroll_to(
+            x=min(max(target, 0), self.max_scroll_x),
+            animate=False,
+        )
+
     def refresh_current_track(
         self, current_track: Track | None, accent_text_color: str | None
     ) -> None:
